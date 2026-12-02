@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<job>
+<script language="JScript" src="vendor/json3.js"/>
+<script language="JScript" src="R-io.js"/>
+<script language="JScript"><![CDATA[
+// R-run: return the launch plan. Called right after R-config, with the same flight and R-config's output as
+// "state".
+//
+// stdin:  {"protocol": 1, "role": "run", "package_dir", "data_dir", "executable", "api", "flight", "state"}
+// stdout: {"args": [...]}                    required: the miner's arguments, one string per argument
+//         "executable": "bin/other.exe"      optional: another .exe listed in the package (default: the
+//                                            package "executable")
+//         "cwd": "bin"                       optional: working folder inside the package (default: its root)
+//         "environment": {"NAME": "value"}   optional: string variables for the miner (at most 32)
+// Any other field is rejected. Budget: 10 seconds. The client starts the miner itself, in the foreground, and
+// owns stopping, restarting, temperature limits and overclocking.
+var request = readRequest(), api = request.api;
+var args = request.state.args.slice(0);
+
+// Every run gets a fresh local port (api.port on api.host = 127.0.0.1) and a random api.token. Point your miner's
+// statistics API at it so that R-stats can read it. REPLACE with your miner's flags, or delete these lines when
+// the miner has no API (R-stats then reads the console output instead).
+args.push("--example-api-bind", api.host + ":" + api.port);             // REPLACE or delete
+// args.push("--example-api-token", api.token);                         // if your API supports a token
+
+// A miner that writes a statistics file should write it under request.data_dir (create the folder first; it may
+// not exist yet), and R-stats reads it from there.
+
+reply({args: args});
+]]></script>
+</job>

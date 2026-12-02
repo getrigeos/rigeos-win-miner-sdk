@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<job>
+<script language="JScript" src="vendor/json3.js"/>
+<script language="JScript" src="R-io.js"/>
+<script language="JScript"><![CDATA[
+// R-config: turn this run's flight sheet into your miner's own command-line arguments.
+//
+// stdin:  {"protocol": 1, "role": "config", "package_dir", "data_dir", "executable", "api", "flight"}
+// stdout: any JSON object. RigeOS Win Client keeps it as this run's "state" and hands it to R-run and R-stats.
+// Budget: 10 seconds. Never show a window, never wait for input, never start the miner here.
+//
+// REPLACE every "--example-..." flag with the matching flag of your miner, and delete what it does not support.
+// Keep each value in its own array element: the client starts the miner with exactly these arguments and no
+// shell, so wallets, passwords and pool addresses with spaces, quotes or "%" stay intact.
+var request = readRequest(), flight = request.flight;
+var args = [];
+
+// Pools: ordered, primary first. With "pool_format": "stratum" in runtime.json every entry is a full URL such as
+// stratum+ssl://pool.example.com:443. If your miner wants host:port only, pass hostPort(flight.pools[i]).
+// With "failover": "native" the miner switches between them itself, in this order.
+for (var i = 0; i < flight.pools.length; i++) {
+    args.push("--example-pool", flight.pools[i]);                        // REPLACE
+}
+
+// Login: the client already rendered the sheet's wallet template ("%WAL%" or "%WAL%.%WORKER_NAME%").
+args.push("--example-user", flight.login);                               // REPLACE
+if (flight.password) args.push("--example-pass", flight.password);       // REPLACE or delete
+if (flight.worker) args.push("--example-worker", flight.worker);         // REPLACE or delete
+
+// Algorithm: from the sheet, or from runtime.json "algorithms" for this coin.
+if (flight.algorithm) args.push("--example-algo", flight.algorithm);     // REPLACE or delete
+
+// Devices: "all", or GPU indexes such as "0,2".
+if (flight.devices && flight.devices !== "all") args.push("--example-devices", flight.devices); // REPLACE or delete
+
+// Extra arguments the operator typed in the sheet, already split. runtime.json "reserved_prefixes" keeps them from
+// overriding the flags above.
+args = args.concat(flight.extra_args || []);
+
+reply({args: args, algorithm: flight.algorithm || ""});
+
+// "stratum+ssl://pool.example.com:443" -> "pool.example.com:443"
+function hostPort(url) {
+    return String(url).replace(/^[A-Za-z0-9+.\-]+:\/\//, "");
+}
+]]></script>
+</job>

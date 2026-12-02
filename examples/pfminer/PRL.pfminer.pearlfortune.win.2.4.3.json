@@ -1,0 +1,24 @@
+{
+  "name": "PRL.pfminer.pearlfortune.win.2.4.3",
+  "coin": "PEARL",
+  "items": [
+    {
+      "miner": "custom",
+      "pool_urls": [
+        "stratum+ssl://global.pearlfortune.org:443",
+        "stratum+ssl://jp.pearlfortune.org:443"
+      ],
+      "miner_config": {
+        "miner": "pfminer",
+        "software_version": "2.4.3",
+        "install_url": "https://github.com/getrigeos/pfminer-rigeos-win-release/releases/download/v2.4.3/pfminer-rigeos-win-2.4.3.zip",
+        "cuda": true,
+        "cpu": false,
+        "opencl": false,
+        "template": "%WAL%",
+        "url": "stratum+ssl://global.pearlfortune.org:443",
+        "pass": "x"
+      }
+    }
+  ]
+}

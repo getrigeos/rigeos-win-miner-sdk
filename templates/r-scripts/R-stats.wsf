@@ -1,0 +1,94 @@
+<?xml version="1.0"?>
+<job>
+<script language="JScript" src="vendor/json3.js"/>
+<script language="JScript" src="R-io.js"/>
+<script language="JScript"><![CDATA[
+// R-stats: report the current hashrate and shares of this run. This is the only place RigeOS Win Client gets
+// statistics from; it never reads your miner's API, log or files itself.
+//
+// stdin:  {"protocol": 1, "role": "stats", "package_dir", "data_dir", "executable", "api", "state", "pid",
+//          "output": [newest console lines of this run, oldest first, at most 200, already redacted]}
+// stdout: a statistics object, or {} when there is no fresh sample (an exception or a non-zero exit code also
+//         means "no sample"; it never stops the miner).
+// Budget: 4 seconds per call; calls never overlap.
+//
+// Rules: hashrates in kH/s (H/s / 1000), shares as non-negative integers. Leave a field out when you do not
+// know it; 0 means "measured zero". Never report an old reading as a new one.
+var request = readRequest();
+
+// REPLACE: "api" when the miner serves JSON statistics on the port R-run gave it, "output" when it only prints.
+var SOURCE = "api";
+
+var UNIT = {"": 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15};
+
+function now() { return new Date().getTime() / 1000; }
+function isRate(v) { return typeof v === "number" && isFinite(v) && v >= 0; }
+function isCount(v) { return typeof v === "number" && v >= 0 && Math.floor(v) === v; }
+function isArray(v) { return Object.prototype.toString.call(v) === "[object Array]"; }
+
+// (A) Local HTTP API.
+function fromApi() {
+    var api = request.api, http = new ActiveXObject("WinHttp.WinHttpRequest.5.1");
+    http.Open("GET", "http://" + api.host + ":" + api.port + "/summary", false);  // REPLACE the path
+    http.SetProxy(1);                        // direct connection; never a system proxy
+    http.Option(6) = false;                  // do not follow redirects
+    http.SetTimeouts(500, 500, 500, 1500);   // resolve, connect, send, receive (ms): well inside 4 seconds
+    // http.SetRequestHeader("Authorization", "Bearer " + api.token);  // if R-run gave the miner the token
+    http.Send();
+    if (http.Status !== 200) return {};
+    var data = JSON.parse(http.ResponseText), stats = {};
+
+    // REPLACE the field names on the right with your miner's JSON.
+    if (isRate(data.hashrate)) stats.total_hashrate_khs = data.hashrate / 1000;          // H/s -> kH/s
+    if (isCount(data.accepted)) stats.accepted_shares = data.accepted;
+    if (isCount(data.rejected)) stats.rejected_shares = data.rejected;
+    if (isCount(data.stale)) stats.stale_shares = data.stale;
+    if (typeof data.pool_connected === "boolean") stats.pool_connected = data.pool_connected;
+    if (typeof data.version === "string") stats.version = data.version;
+    if (isArray(data.gpus)) {
+        var devices = [];
+        for (var i = 0; i < data.gpus.length; i++) {
+            var gpu = data.gpus[i], device = {};
+            // Identify each GPU by index, uuid, pci_bus_id ("0000:01:00.0") or bus_number.
+            if (isCount(gpu.index)) device.index = gpu.index;
+            if (typeof gpu.pci_bus_id === "string") device.pci_bus_id = gpu.pci_bus_id;
+            if (isRate(gpu.hashrate)) device.hashrate_khs = gpu.hashrate / 1000;
+            if (isCount(gpu.accepted)) device.accepted_shares = gpu.accepted;
+            if (isCount(gpu.rejected)) device.rejected_shares = gpu.rejected;
+            if (isCount(gpu.stale)) device.stale_shares = gpu.stale;
+            devices.push(device);
+        }
+        if (devices.length) stats.devices = devices;
+    }
+    // If the API says when it measured, report that time (Unix seconds) so the client can judge freshness:
+    // if (isRate(data.timestamp)) stats.sampled_at = data.timestamp;
+    return stats;
+}
+
+// (B) Console output, for miners without an API. Only trust a line whose own timestamp is recent.
+// REPLACE the pattern with your miner's periodic speed line. This one reads, for example:
+//   2026-12-03 10:15:42 speed 12.50 MH/s shares 10/0
+var LINE = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d) speed ([\d.]+) ([kKMGTP]?)H\/s shares (\d+)\/(\d+)/;
+var FRESH_SECONDS = 60;  // about twice the miner's print interval
+
+function fromOutput() {
+    var lines = request.output || [];  // clients before 0.1.32 send no output: that is "no sample"
+    for (var i = lines.length - 1; i >= 0; i--) {
+        var m = LINE.exec(lines[i]);
+        if (!m) continue;
+        var at = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() / 1000;  // miner local time
+        if (Math.abs(now() - at) > FRESH_SECONDS) return {};  // the newest reading is stale: no sample
+        // No sampled_at here: the client ignores readings older than 10 seconds, and this miner prints less often.
+        return {total_hashrate_khs: parseFloat(m[7]) * UNIT[m[8]] / 1000,
+                accepted_shares: parseInt(m[9], 10), rejected_shares: parseInt(m[10], 10)};
+    }
+    return {};
+}
+
+var stats = SOURCE === "api" ? fromApi() : fromOutput();
+if (stats.total_hashrate_khs !== undefined && request.state && request.state.algorithm) {
+    stats.algorithm = request.state.algorithm;
+}
+reply(stats);
+]]></script>
+</job>

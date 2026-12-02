@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "config": "R-config.wsf",
+    "run": "R-run.wsf",
+    "stats": "R-stats.wsf"
+  },
+  "devices_kind": "gpu",
+  "algorithms": {
+    "EXAMPLE": "example-algo"
+  },
+  "algorithm_aliases": {
+    "example": "example-algo"
+  },
+  "pool_format": "stratum",
+  "pool_schemes": [
+    "stratum+ssl",
+    "stratum+tcp"
+  ],
+  "tls": true,
+  "wire_login": "wallet",
+  "failover": "native",
+  "reserved_prefixes": [
+    "--example-pool",
+    "--example-user",
+    "--example-pass",
+    "--example-worker",
+    "--example-algo",
+    "--example-devices",
+    "--example-api",
+    "--example-config",
+    "--example-fan",
+    "--example-power-limit",
+    "--example-core-clock",
+    "--example-memory-clock",
+    "--example-temp"
+  ]
+}
