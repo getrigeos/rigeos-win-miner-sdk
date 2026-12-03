@@ -40,6 +40,7 @@ Also:
 - `<org>` is the GitHub account that publishes the wrapper. The flight sheets RigeOS itself ships (built-in and public) point to `getrigeos/<miner>-rigeos-win-release`.
 - Keep the R-script sources in the wrapper repository. Never commit the ZIP or the official binaries; they reach users only as release assets.
 - Scripts only translate data. They never download anything, never start the miner themselves, never stay running in the background, and never install services. Stopping, restarting, temperature limits, overclocking, fans and the watchdog belong to the client, the same for every miner.
+- **The tool and the client refuse only real risks, with the same rules.** Ids, hook names and algorithm names keep your spelling and are compared without case; fields the client does not know are warnings, not errors; the limits protect the rig's disk: at most 1 GiB per archive and per file, 4 GiB expanded and 10000 entries, and no zip bombs (an entry over 1 MiB that expands more than 1000 times). Still refused: unsafe or reserved Windows paths, the retired GOST proxy, protected environment variables, the id `custom` and ids containing `rigeos-win` (in any case), an `-rN` suffix in an official version, and a mirror, query or fragment in the public URL.
 
 ## 3. What is in this SDK
 
@@ -57,6 +58,8 @@ templates/
     vendor/LICENSE-json3     its MIT license; ship it with json3.js
 tools/
   rigeos_pack.py             pack and verify (Python 3.9+, standard library only)
+tests/
+  test_rigeos_pack.py        self-tests of the tool: python3 -m unittest discover -s tests
 examples/
   pfminer/                   how pfminer is wrapped, with a flight sheet
 ```
@@ -88,14 +91,14 @@ xxminer-rigeos-win-release/
 
 ### Step 3: Write runtime.json
 
-`runtime.json` becomes the `runtime` object of `rigeos-miner.json`. It tells the client how to prepare flight data for your scripts. Only these fields are allowed; any other field makes the client reject the package.
+`runtime.json` becomes the `runtime` object of `rigeos-miner.json`. It tells the client how to prepare flight data for your scripts. The client understands the fields below. A field it does not know (from a newer protocol, or a typo) is ignored by the client and shown by `pack` and `verify` as a `WARN` line, so read every warning.
 
 | Field | Values (default) | Meaning |
 | --- | --- | --- |
-| `hooks` | required | `{"config": "R-config.wsf", "run": "R-run.wsf", "stats": "R-stats.wsf"}`. Names are exact and case-sensitive; each may end in `.wsf`, `.cmd`, `.ps1` or `.exe`; the files sit at the ZIP root. |
+| `hooks` | required | `{"config": "R-config.wsf", "run": "R-run.wsf", "stats": "R-stats.wsf"}`. Names match the files without regard to case (`R-Run.WSF` finds `R-run.wsf`); each may end in `.wsf`, `.cmd`, `.ps1` or `.exe`; the files sit at the ZIP root. Roles other than these three are ignored. |
 | `devices_kind` | `cpu`, `gpu`, `mixed` (`mixed`) | Which hardware the miner uses; the client watches GPU temperatures unless this is `cpu`. |
-| `algorithms` | `{"COIN": "algorithm"}` | Default algorithm for each coin, passed as `flight.algorithm`. |
-| `algorithm_aliases` | `{"alias": "algorithm"}` | Lower-case names a sheet may use for an algorithm. |
+| `algorithms` | `{"COIN": "algorithm"}` | Default algorithm for each coin, passed as `flight.algorithm`. Coin symbols may use any case. |
+| `algorithm_aliases` | `{"alias": "algorithm"}` | Other names a sheet may use for an algorithm, in any case. The client looks them up without case, the exact spelling first; `pack` warns about two names that differ only in case but map to different algorithms. |
 | `pool_format` | `literal`, `stratum` (`literal`) | `stratum`: the client turns every pool into `scheme://host:port`; a bare `host:port` gets `stratum+ssl://` when `tls` is true, else `stratum+tcp://`. `literal`: pools are passed exactly as typed. |
 | `pool_schemes` | list | Allowed URL schemes, e.g. `["stratum+ssl", "stratum+tcp"]`; other pools are rejected. |
 | `tls` | `true`, `false` (`false`) | The default for pools typed without a scheme. |
@@ -209,7 +212,7 @@ python3 tools/rigeos_pack.py pack \
   --output dist
 ```
 
-`pack` copies the miner `.exe`, and any official files you name with `--include`, byte-for-byte from the official ZIP; files keep their paths relative to the folder of the `.exe` and land at the package root (or under `--dest`). It adds every file of the scripts folder (hidden files and system metadata are skipped), generates `rigeos-miner.json` (never write it by hand), writes `dist/xxminer-rigeos-win-1.2.3.zip` with fixed entry order and timestamps, so the same inputs give the same bytes, and runs `verify` on the result. It prints the SHA-256, the size, the tag and the download URL. Other options: `--revision N` for an `-rN` package, `--worker-max-length` (default 64), `--dest` for a subfolder.
+`pack` copies the miner `.exe`, and any official files you name with `--include`, byte-for-byte from the official ZIP; files keep their paths relative to the folder of the `.exe` and land at the package root (or under `--dest`). It adds every file of the scripts folder (hidden files and system metadata are skipped), generates `rigeos-miner.json` (never write it by hand), writes `dist/xxminer-rigeos-win-1.2.3.zip` with fixed entry order and timestamps, so the same inputs give the same bytes, and runs `verify` on the result. A file over 1 MiB that would compress more than 1000 times (for example a zero-filled table) is stored uncompressed, so the client does not take it for a zip bomb. It prints the SHA-256, the size, the tag and the download URL. Other options: `--revision N` for an `-rN` package, `--worker-max-length` (default 64), `--dest` for a subfolder.
 
 ### Step 6: Verify
 
@@ -220,13 +223,13 @@ python3 tools/rigeos_pack.py verify dist/xxminer-rigeos-win-1.2.3.zip \
 
 `verify` checks what RigeOS Win Client checks, and a little more:
 
-- the file name is `<id>-rigeos-win-<version>.zip` and matches `id` and `version` inside; the version is shown as the official version plus any `-rN` revision, and you confirm that it equals the official release tag;
-- `rigeos-miner.json` is at the ZIP root, generated by `pack` (canonical form), with `adapter` `r-scripts`, `adapter_version` 1, `platform` `windows-x64`, valid coins, `executable` and `worker_max_length`, and an allowed `runtime`;
-- the three hooks are declared and present at the root;
-- the ZIP holds exactly the listed files, each with the listed SHA-256, within the client's size, count and Windows path limits;
+- the file name is `<id>-rigeos-win-<version>.zip` and matches `id` (ignoring case) and `version` inside; the version is shown as the official version plus any `-rN` revision, and you confirm that it equals the official release tag;
+- `rigeos-miner.json` is at the ZIP root with every required field: `adapter` `r-scripts`, `adapter_version` 1, `platform` `windows-x64`, valid coins, `executable` and `worker_max_length`, and a valid `runtime`;
+- the three hooks are declared and present at the root (in any case);
+- the ZIP holds exactly the listed files, each with the listed SHA-256, within the client's limits: the archive and each file at most 1 GiB, at most 4 GiB expanded and 10000 entries, no entry over 1 MiB that expands more than 1000 times (zip bomb), and safe Windows paths;
 - with `--official`, the miner files are byte-identical to the official release.
 
-Every line must say `PASS`, and the last line `RIGEOS_VERIFY PASSED`. Anything else blocks the release.
+Every check line must say `PASS` and the last line `RIGEOS_VERIFY PASSED`; a failure blocks the release. `WARN` lines do not fail the build, because the client accepts the package: a field the client does not know, a `rigeos-miner.json` that `pack` did not write (not in canonical form), coins with blanks or repeats, a file name that differs from the id only in case. Read each one; it usually means a typo or a hand edit.
 
 ### Step 7: Publish the release
 
@@ -291,7 +294,7 @@ Import it in RigeOS Win Client with "Import flight sheet", or on the RigeOS web 
 
 ## 5. rigeos-miner.json reference
 
-`pack` writes this file in canonical form (sorted keys, no spaces), so `verify` can tell a hand-edited copy. Shown here formatted, from `pfminer-rigeos-win-2.4.3.zip` (`files` and `runtime` shortened):
+`pack` writes this file in canonical form (sorted keys, no spaces), so `verify` can tell a hand-edited copy and warns about it. Shown here formatted, from `pfminer-rigeos-win-2.4.3.zip` (`files` and `runtime` shortened):
 
 ```json
 {
@@ -320,22 +323,24 @@ Import it in RigeOS Win Client with "Import flight sheet", or on the RigeOS web 
 | Field | Rule |
 | --- | --- |
 | `schema_version` | `1` |
-| `id` | package id: `a-z`, `0-9`, `_`, `-`; not `custom` |
+| `id` | package id as the publisher spells it: letters in any case, digits, `.`, `_`, `+`, `-`, starting with a letter or digit, at most 64 characters; not `custom` and not containing `rigeos-win` (in any case). The client compares ids without case. |
 | `version` | official version, or official version plus `-rN` |
 | `platform` | `windows-x64` |
 | `adapter`, `adapter_version` | `r-scripts`, `1` |
-| `coins` | coin symbols the package mines |
+| `coins` | coin symbols the package mines; blanks around a symbol and repeats (ignoring case) are dropped, with a warning |
 | `executable` | default miner `.exe`, a path listed in `files` |
-| `files` | every file in the ZIP except this one, with its SHA-256 (at most 255) |
+| `files` | every file in the ZIP except this one, with its SHA-256 (at most 9999) |
 | `runtime` | the content of `runtime.json` (step 3) |
 | `worker_max_length` | longest worker name the miner accepts, 1 to 64 |
+
+Every field in this table is required. Other fields are ignored by the client and reported by `verify` as warnings.
 
 ## 6. Naming and version rules
 
 | Item | Rule | Example |
 | --- | --- | --- |
-| Package id | `a-z`, `0-9`, `_`, `-` | `pfminer` |
-| Wrapper repository | `<org>/<id>-rigeos-win-release` | `getrigeos/pfminer-rigeos-win-release` |
+| Package id | letters in any case, digits, `.`, `_`, `+`, `-`, at most 64; not `custom`, never containing `rigeos-win` | `pfminer`, `SRBMiner-Multi` |
+| Wrapper repository | `<org>/<id>-rigeos-win-release` (GitHub ignores case) | `getrigeos/pfminer-rigeos-win-release` |
 | Package version | official version; `-rN` for the N-th script fix | `2.4.3`, `2.4.3-r1` |
 | Tag | `v<package version>` | `v2.4.3`, `v2.4.3-r1` |
 | Asset and file name | `<id>-rigeos-win-<package version>.zip` | `pfminer-rigeos-win-2.4.3-r1.zip` |
@@ -350,8 +355,9 @@ Never: a fourth version segment of your own, a `v` in the file name, a replaced 
 | --- | --- | --- |
 | The client says the package lacks `rigeos-miner.json` | The ZIP was built by hand, or a folder was zipped instead of its contents | Build with `pack` |
 | The client refuses the package as not RigeOS-wrapped | The install URL file name is not `<id>-rigeos-win-<version>.zip` (for example the official ZIP), or `adapter` is not `r-scripts` | Point the sheet at the wrapper release asset |
-| The client asks for the config, run and stats entries, or says a hook is not a listed file | A hook is missing, has the wrong case or extension, or is not at the ZIP root | Fix `runtime.hooks` and the file names, then pack again |
-| The client reports unknown fields in the runtime description | `runtime.json` has a field outside the list in step 3 (for example `args` or `stats`) | Remove it |
+| The client asks for the config, run and stats entries, or says a hook is not a listed file | A hook is missing, has the wrong name or extension (case does not matter), or is not at the ZIP root | Fix `runtime.hooks` and the file names, then pack again |
+| `pack` or `verify` prints `WARN ... unknown` | `runtime.json` or `rigeos-miner.json` has a field the client does not know; the client ignores it | Fix the spelling if it is a typo; a field meant for a newer client may stay |
+| The package is too large, has too many files, or looks like a zip bomb | The archive or a file is over 1 GiB, it expands beyond 4 GiB or 10000 entries, or another tool compressed a file over 1 MiB more than 1000 times | Build with `pack`, which stores such files uncompressed; split very large data out of the package |
 | Unknown files, failed integrity check | The ZIP was changed after `pack` | Never touch the ZIP; pack again |
 | Miner, version, address and digest do not match | `miner` or `software_version` in the sheet differs from the file name (often a missing `-r1`) | Use the exact package id and version |
 | The launch plan has unknown fields, or `args` is not a string array | R-run returned more than `args`, `executable`, `cwd`, `environment`, or a number in `args` | Return only those fields; convert numbers with `String()` |
@@ -412,6 +418,7 @@ RigeOS Win Client（所有矿工共用一个运行器）
 - `<org>` 是发布封装包的 GitHub 账户。RigeOS 自己提供的飞行表（内置和公开）指向 `getrigeos/<矿工>-rigeos-win-release`。
 - R-脚本源码放在封装仓库里。zip 和官方程序不要提交到 git，只作为 release 资产发给用户。
 - 脚本只做数据转换：不下载任何东西，不自己启动矿工，不在后台常驻，不安装服务。停止、重启、温控、超频、风扇和看门狗都归客户端，对所有矿工一致。
+- **工具和客户端只拦截真实风险，规则完全一致。** 包 ID、hook 文件名和算法名保留你的写法，比较时不区分大小写；客户端不认识的字段只给警告，不报错；大小限制只为保护矿机磁盘：单个 zip 和单个文件最大 1 GiB，解压后合计最大 4 GiB、最多 10000 个条目，并拒绝压缩炸弹（超过 1 MiB 且解压后超过压缩大小 1000 倍的条目）。仍然拒绝的只有：不安全或 Windows 保留的路径、已退役的 GOST 代理、受保护的环境变量、ID 为 `custom` 或含 `rigeos-win`（不论大小写）、官方版本里带 `-rN` 后缀、公开地址带镜像前缀、查询参数或片段。
 
 ### 3. SDK 内容
 
@@ -429,6 +436,8 @@ templates/
     vendor/LICENSE-json3     它的 MIT 许可，必须与 json3.js 一起分发
 tools/
   rigeos_pack.py             打包与校验（Python 3.9+，只用标准库）
+tests/
+  test_rigeos_pack.py        工具自测：python3 -m unittest discover -s tests
 examples/
   pfminer/                   pfminer 的封装方式及飞行表示例
 ```
@@ -460,14 +469,14 @@ xxminer-rigeos-win-release/
 
 #### 第 3 步：写 runtime.json
 
-`runtime.json` 会成为 `rigeos-miner.json` 中的 `runtime` 对象，告诉客户端如何为你的脚本准备飞行表数据。只允许下列字段，出现其他字段客户端会拒绝该包。
+`runtime.json` 会成为 `rigeos-miner.json` 中的 `runtime` 对象，告诉客户端如何为你的脚本准备飞行表数据。客户端认识下列字段。它不认识的字段（来自更新的协议，或者拼错了）会被客户端忽略，`pack` 和 `verify` 会以 `WARN` 行提示，请逐条看过。
 
 | 字段 | 取值（默认） | 含义 |
 | --- | --- | --- |
-| `hooks` | 必填 | `{"config": "R-config.wsf", "run": "R-run.wsf", "stats": "R-stats.wsf"}`。文件名固定、区分大小写，扩展名可为 `.wsf`、`.cmd`、`.ps1` 或 `.exe`，文件位于 zip 根目录。 |
+| `hooks` | 必填 | `{"config": "R-config.wsf", "run": "R-run.wsf", "stats": "R-stats.wsf"}`。文件名不区分大小写（`R-Run.WSF` 能找到 `R-run.wsf`），扩展名可为 `.wsf`、`.cmd`、`.ps1` 或 `.exe`，文件位于 zip 根目录。这三个以外的角色会被忽略。 |
 | `devices_kind` | `cpu`、`gpu`、`mixed`（`mixed`） | 矿工使用哪类硬件；不是 `cpu` 时客户端会监控显卡温度。 |
 | `algorithms` | `{"币种": "算法"}` | 各币种的默认算法，作为 `flight.algorithm` 传入。 |
-| `algorithm_aliases` | `{"别名": "算法"}` | 飞行表里可用的算法小写别名。 |
+| `algorithm_aliases` | `{"别名": "算法"}` | 飞行表里可用的其他算法名，大小写不限。客户端查找时不区分大小写，写法完全相同的优先；两个名字只差大小写却对应不同算法时，`pack` 会给出警告。 |
 | `pool_format` | `literal`、`stratum`（`literal`） | `stratum`：客户端把每个矿池规范成 `协议://主机:端口`，只写 `主机:端口` 时，`tls` 为 true 补 `stratum+ssl://`，否则补 `stratum+tcp://`。`literal`：矿池按原样传入。 |
 | `pool_schemes` | 列表 | 允许的地址协议，例如 `["stratum+ssl", "stratum+tcp"]`，其他矿池会被拒绝。 |
 | `tls` | `true`、`false`（`false`） | 矿池未写协议时的默认值。 |
@@ -581,7 +590,7 @@ python3 tools/rigeos_pack.py pack \
   --output dist
 ```
 
-`pack` 从官方 zip 中逐字节复制矿工 `.exe` 以及用 `--include` 指定的官方文件，这些文件保持相对于 `.exe` 所在目录的路径，放到包根目录（或 `--dest` 指定的子目录）。它加入脚本目录中的全部文件（跳过隐藏文件和系统元数据），生成 `rigeos-miner.json`（绝不手写），以固定的条目顺序和时间戳写出 `dist/xxminer-rigeos-win-1.2.3.zip`（相同输入得到相同字节），并对结果运行 `verify`。它会输出 SHA-256、字节数、tag 和下载地址。其他选项：`--revision N` 生成 `-rN` 包，`--worker-max-length`（默认 64），`--dest` 指定子目录。
+`pack` 从官方 zip 中逐字节复制矿工 `.exe` 以及用 `--include` 指定的官方文件，这些文件保持相对于 `.exe` 所在目录的路径，放到包根目录（或 `--dest` 指定的子目录）。它加入脚本目录中的全部文件（跳过隐藏文件和系统元数据），生成 `rigeos-miner.json`（绝不手写），以固定的条目顺序和时间戳写出 `dist/xxminer-rigeos-win-1.2.3.zip`（相同输入得到相同字节），并对结果运行 `verify`。超过 1 MiB 且压缩比会超过 1000 倍的文件（例如全零的数据表）按不压缩存放，避免被客户端当成压缩炸弹。它会输出 SHA-256、字节数、tag 和下载地址。其他选项：`--revision N` 生成 `-rN` 包，`--worker-max-length`（默认 64），`--dest` 指定子目录。
 
 #### 第 6 步：校验
 
@@ -592,13 +601,13 @@ python3 tools/rigeos_pack.py verify dist/xxminer-rigeos-win-1.2.3.zip \
 
 `verify` 检查 RigeOS Win Client 会检查的内容，并多查几项：
 
-- 文件名为 `<id>-rigeos-win-<version>.zip`，与包内 `id`、`version` 一致；版本会拆成官方版本和 `-rN` 修订号显示，由你核对它与官方 release 的 tag 相同；
-- `rigeos-miner.json` 位于 zip 根目录，由 `pack` 生成（规范格式），`adapter` 为 `r-scripts`、`adapter_version` 为 1、`platform` 为 `windows-x64`，币种、`executable`、`worker_max_length` 有效，`runtime` 只含允许的字段；
-- 三个 hooks 已声明且位于根目录；
-- zip 内恰好是清单列出的文件，每个文件的 SHA-256 一致，大小、数量和 Windows 路径都在客户端的限制之内；
+- 文件名为 `<id>-rigeos-win-<version>.zip`，与包内 `id`（不区分大小写）、`version` 一致；版本会拆成官方版本和 `-rN` 修订号显示，由你核对它与官方 release 的 tag 相同；
+- `rigeos-miner.json` 位于 zip 根目录，必填字段齐全：`adapter` 为 `r-scripts`、`adapter_version` 为 1、`platform` 为 `windows-x64`，币种、`executable`、`worker_max_length` 有效，`runtime` 有效；
+- 三个 hooks 已声明且位于根目录（大小写不限）；
+- zip 内恰好是清单列出的文件，每个文件的 SHA-256 一致，并在客户端的限制之内：zip 和单个文件最大 1 GiB，解压后合计最大 4 GiB、最多 10000 个条目，没有超过 1 MiB 且解压超过 1000 倍的条目（压缩炸弹），Windows 路径安全；
 - 带 `--official` 时，矿工文件与官方发布逐字节一致。
 
-每一行都必须是 `PASS`，最后一行是 `RIGEOS_VERIFY PASSED`，否则禁止发布。
+每一条检查都必须是 `PASS`，最后一行是 `RIGEOS_VERIFY PASSED`；任何失败都禁止发布。`WARN` 行不会让构建失败，因为客户端接受这样的包：客户端不认识的字段、不是 `pack` 写出的 `rigeos-miner.json`（非规范格式）、币种带空白或重复、文件名与 ID 只差大小写。请逐条看过，通常意味着拼写错误或手工改动。
 
 #### 第 7 步：发布 release
 
@@ -663,7 +672,7 @@ python3 tools/rigeos_pack.py verify dist/xxminer-rigeos-win-1.2.3.zip \
 
 ### 5. rigeos-miner.json 字段说明
 
-`pack` 以规范格式（键排序、无空格）写出此文件，`verify` 因此能识别手工改过的副本。下面是 `pfminer-rigeos-win-2.4.3.zip` 中的内容，为便于阅读已格式化（`files` 和 `runtime` 有删节）：
+`pack` 以规范格式（键排序、无空格）写出此文件，`verify` 因此能识别手工改过的副本并给出警告。下面是 `pfminer-rigeos-win-2.4.3.zip` 中的内容，为便于阅读已格式化（`files` 和 `runtime` 有删节）：
 
 ```json
 {
@@ -692,22 +701,24 @@ python3 tools/rigeos_pack.py verify dist/xxminer-rigeos-win-1.2.3.zip \
 | 字段 | 规则 |
 | --- | --- |
 | `schema_version` | `1` |
-| `id` | 包 ID：`a-z`、`0-9`、`_`、`-`，不能是 `custom` |
+| `id` | 包 ID，按发布方的写法：大小写字母、数字、`.`、`_`、`+`、`-`，以字母或数字开头，最长 64 个字符；不能是 `custom`，不能含 `rigeos-win`（不论大小写）。客户端比较 ID 时不区分大小写。 |
 | `version` | 官方版本，或官方版本加 `-rN` |
 | `platform` | `windows-x64` |
 | `adapter`、`adapter_version` | `r-scripts`、`1` |
-| `coins` | 包支持的币种 |
+| `coins` | 包支持的币种；币种两侧的空白和重复项（不区分大小写）会被去掉，并给出警告 |
 | `executable` | 默认矿工 `.exe`，必须是 `files` 中的路径 |
-| `files` | zip 中除本文件外的每个文件及其 SHA-256（最多 255 个） |
+| `files` | zip 中除本文件外的每个文件及其 SHA-256（最多 9999 个） |
 | `runtime` | `runtime.json` 的内容（见第 3 步） |
 | `worker_max_length` | 矿工接受的最长 Worker 名，1 到 64 |
+
+本表中的字段都是必填。其他字段客户端会忽略，`verify` 会以警告提示。
 
 ### 6. 命名与版本规则
 
 | 项目 | 规则 | 示例 |
 | --- | --- | --- |
-| 包 ID | `a-z`、`0-9`、`_`、`-` | `pfminer` |
-| 封装仓库 | `<org>/<id>-rigeos-win-release` | `getrigeos/pfminer-rigeos-win-release` |
+| 包 ID | 大小写字母、数字、`.`、`_`、`+`、`-`，最长 64；不能是 `custom`，不能含 `rigeos-win` | `pfminer`、`SRBMiner-Multi` |
+| 封装仓库 | `<org>/<id>-rigeos-win-release`（GitHub 不区分大小写） | `getrigeos/pfminer-rigeos-win-release` |
 | 包版本 | 官方版本；第 N 次脚本修复加 `-rN` | `2.4.3`、`2.4.3-r1` |
 | tag | `v<包版本>` | `v2.4.3`、`v2.4.3-r1` |
 | 资产名与文件名 | `<id>-rigeos-win-<包版本>.zip` | `pfminer-rigeos-win-2.4.3-r1.zip` |
@@ -722,8 +733,9 @@ python3 tools/rigeos_pack.py verify dist/xxminer-rigeos-win-1.2.3.zip \
 | --- | --- | --- |
 | “Windows 矿工包缺少 rigeos-miner.json” | 手工打的 zip，或压缩的是文件夹而不是其内容 | 用 `pack` 打包 |
 | “只运行按 RigeOS 规则封装的矿工包……” | 安装地址的文件名不是 `<id>-rigeos-win-<version>.zip`（例如填了官方原包），或 `adapter` 不是 `r-scripts` | 飞行表改为封装 release 的资产地址 |
-| “R-脚本包需要 config、run、stats 三个入口”或“R-config 必须声明为包根目录清单中的实际文件” | 缺少 hook，大小写或扩展名不对，或不在 zip 根目录 | 修正 `runtime.hooks` 和文件名后重新打包 |
-| “R-脚本运行描述包含未知字段” | `runtime.json` 含第 3 步列表以外的字段（例如 `args`、`stats`） | 删除该字段 |
+| “R-脚本包需要 config、run、stats 三个入口”或“R-config 必须声明为包根目录清单中的实际文件” | 缺少 hook，文件名或扩展名不对（大小写不影响），或不在 zip 根目录 | 修正 `runtime.hooks` 和文件名后重新打包 |
+| `pack` 或 `verify` 输出 `WARN ... unknown` | `runtime.json` 或 `rigeos-miner.json` 含客户端不认识的字段，客户端会忽略它 | 如果是拼写错误就改正；为更新版客户端准备的字段可以保留 |
+| 包过大、文件过多或疑似压缩炸弹 | zip 或某个文件超过 1 GiB，解压后超过 4 GiB 或 10000 个条目，或其他工具把超过 1 MiB 的文件压缩到 1000 倍以上 | 用 `pack` 打包（它会把这类文件按不压缩存放）；特别大的数据不要放进包里 |
 | “安装包包含未知文件……”“安装包文件完整性校验失败” | `pack` 之后改动过 zip | 不要动 zip，重新打包 |
 | “飞行表矿工版本、地址和摘要不一致” | 飞行表的 `miner` 或 `software_version` 与文件名不一致（常见是漏了 `-r1`） | 使用准确的包 ID 和版本 |
 | “R-run 启动计划包含未知字段”或“R-run 需要返回字符串参数数组 args” | R-run 返回了 `args`、`executable`、`cwd`、`environment` 以外的字段，或 `args` 里有数字 | 只返回这些字段，数字用 `String()` 转换 |
